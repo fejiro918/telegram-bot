@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -44,6 +44,62 @@ test("backup preserves a validated cursor and refuses overwrite by default", asy
     await backupCursor({ cursorFile, backupFile });
     assert.equal(await readFile(backupFile, "utf8"), raw);
     await assert.rejects(backupCursor({ cursorFile, backupFile }), /already exists/);
+  });
+});
+
+test("backup writes through a temp file and leaves no temp artifacts behind", async () => {
+  await withTempDir(async (directory) => {
+    const cursorFile = path.join(directory, "cursor.json");
+    const backupFile = path.join(directory, "backup.json");
+    const raw = `${JSON.stringify({
+      version: 1,
+      updatedAt: "2026-09-29T00:00:00.000Z",
+      targets: { market: { cursor: "opaque-cursor", lastEventLedger: 42 } },
+    }, null, 2)}\n`;
+    await writeFile(cursorFile, raw);
+
+    await backupCursor({ cursorFile, backupFile });
+    assert.equal(await readFile(backupFile, "utf8"), raw);
+
+    const entries = await readdir(directory);
+    const leftovers = entries.filter((name) => name !== "cursor.json" && name !== "backup.json");
+    assert.deepEqual(leftovers, []);
+  });
+});
+
+test("backup failure during temp write leaves existing backup intact and no temp files", async () => {
+  await withTempDir(async (directory) => {
+    const cursorFile = path.join(directory, "cursor.json");
+    const backupFile = path.join(directory, "backup.json");
+    const previousBackup = `${JSON.stringify({
+      version: 1,
+      updatedAt: "2026-09-28T00:00:00.000Z",
+      targets: { market: { cursor: "previous-cursor", lastEventLedger: 41 } },
+    }, null, 2)}\n`;
+    const raw = `${JSON.stringify({
+      version: 1,
+      updatedAt: "2026-09-29T00:00:00.000Z",
+      targets: { market: { cursor: "opaque-cursor", lastEventLedger: 42 } },
+    }, null, 2)}\n`;
+    await writeFile(cursorFile, raw);
+    await writeFile(backupFile, previousBackup);
+
+    await assert.rejects(
+      backupCursor({
+        cursorFile,
+        backupFile,
+        force: true,
+        onBeforeWrite: async () => {
+          throw new Error("simulated crash before rename");
+        },
+      }),
+      /simulated crash before rename/,
+    );
+
+    assert.equal(await readFile(backupFile, "utf8"), previousBackup);
+    const entries = await readdir(directory);
+    const leftovers = entries.filter((name) => name !== "cursor.json" && name !== "backup.json");
+    assert.deepEqual(leftovers, []);
   });
 });
 
