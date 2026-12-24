@@ -8,6 +8,16 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+**Keep the message index in place on permission errors** (#1296)
+
+- `MessageIndex.load()` no longer quarantines the index file when the read fails
+  with `EACCES`, `EPERM` or `EROFS`. The file stays where it is, loaded entries
+  are kept, a warning names the permission problem, and persistence pauses
+  (`persistenceSuspended`, `loadIssue`) so the unreadable entries are not
+  overwritten. A later successful `load()` resumes persistence. Corrupt content
+  and other read errors are still quarantined as before. See
+  `docs/state-files.md`; covered by `tests/message-index.test.mjs`.
+
 **Instance lock honors the holder's host and lease**
 
 - A lock held on another host is no longer reclaimed because its pid is not
